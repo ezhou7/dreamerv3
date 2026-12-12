@@ -266,3 +266,27 @@ def test_from_gym_wrapper():
     assert obs["is_first"]
     obs = env.step({"action": np.zeros(4, np.float32), "reset": False})
     assert obs["vector"].shape == (OBS_DIM,) and not obs["is_first"]
+
+
+def test_starts_without_position_and_anchors_target_later():
+    # Indoors before visual odometry: attitude only, no position.
+    fc = FakeReader(R=np.eye(3), gyro=np.zeros(3), armed=False)
+    env = RealDroneEnv(fc, extras=("status",), step_hz=1000, wait_s=0.5)
+    obs, info = env.reset()
+    assert obs["status"][1] == 1.0 and obs["status"][2] == 0.0   # att, no pos
+    assert np.all(np.isfinite(obs["vector"]))
+    fc.set(pos=np.array([3.0, 4.0, 0.2]), vel=np.zeros(3))
+    obs, *_ , info = env.step(np.zeros(4))
+    np.testing.assert_allclose(info["target_enu"], [3.0, 4.0, 1.2])
+    np.testing.assert_allclose(obs["vector"][0:3], [0, 0, -1.0], atol=1e-6)
+    assert obs["status"][2] == 1.0
+
+
+def test_zero_battery_voltage_means_unknown():
+    pytest.importorskip("pymavlink")
+    from types import SimpleNamespace
+    from aerial.hardware.mavlink_source import MavlinkReader
+    r = MavlinkReader("unused")
+    r._on_SYS_STATUS(SimpleNamespace(voltage_battery=0, current_battery=-1,
+                                     battery_remaining=-1))
+    assert np.isnan(r.latest()["battery_v"][0])

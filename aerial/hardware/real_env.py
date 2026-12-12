@@ -97,7 +97,9 @@ class RealDroneEnv:
           action_source: "policy" records the action passed to step();
             "measured" rebuilds it from gyro and throttle.
           max_steps: truncate after this many steps (None = no limit).
-          wait_s: reset() waits this long for first attitude+position.
+          wait_s: reset() waits this long for the first attitude. Position
+            may come later (indoors: once visual odometry runs); until then
+            the vector holds position 0 and status[2] (position fresh) is 0.
         """
         extras = tuple(extras)
         unknown = set(extras) - set(ALL_EXTRAS)
@@ -136,6 +138,7 @@ class RealDroneEnv:
 
         self._target = self.target_offset.copy()
         self._origin_z = 0.0
+        self._anchor_pending = False
         self._last_action = np.zeros(ACTION_DIM, np.float32)
         self._reward_state = RewardState.initial(action_dim=ACTION_DIM)
         self._next_tick = 0.0
@@ -152,23 +155,24 @@ class RealDroneEnv:
         deadline = time.monotonic() + self.wait_s
         while True:
             st = self.mavlink.latest()
-            if "R" in st and "pos" in st:
+            # Attitude is enough to start: indoors there is no position
+            # until visual odometry runs. status[2] says if pos is fresh.
+            if "R" in st:
                 break
             if time.monotonic() > deadline:
                 raise TimeoutError(
-                    "no attitude/position from the flight controller after "
+                    "no attitude from the flight controller after "
                     f"{self.wait_s:.0f} s (device {self.mavlink.device}, "
                     f"error={self.mavlink.error}, "
                     f"messages={self.mavlink.msg_counts})")
             time.sleep(0.05)
 
-        pos = np.asarray(_value(st, "pos"), np.float64)
-        if self.target_mode == "spawn":
-            self._target = pos + self.target_offset
-            self._origin_z = float(pos[2])
-        else:
-            self._target = self.target_offset.copy()
-            self._origin_z = 0.0
+        self._target = self.target_offset.copy()
+        self._origin_z = 0.0
+        # "spawn": anchor the target at the first position we get, now or
+        # later in the episode (no position yet = anchor pending).
+        self._anchor_pending = self.target_mode == "spawn"
+        self._anchor(st)
         self._last_action = np.zeros(ACTION_DIM, np.float32)
         self._reward_state = RewardState.initial(action_dim=ACTION_DIM)
         self._steps = 0
@@ -235,9 +239,17 @@ class RealDroneEnv:
         a[3] = throttle * 2.0 - 1.0
         return np.clip(a, -1.0, 1.0)
 
+    def _anchor(self, st):
+        if self._anchor_pending and "pos" in st:
+            pos = np.asarray(_value(st, "pos"), np.float64)
+            self._target = pos + self.target_offset
+            self._origin_z = float(pos[2])
+            self._anchor_pending = False
+
     def _observe(self, last_action):
         now = time.monotonic()
         st = self.mavlink.latest()
+        self._anchor(st)
         s = {
             "pos": np.asarray(_value(st, "pos", np.zeros(3)), np.float64),
             "vel": np.asarray(_value(st, "vel", np.zeros(3)), np.float64),
@@ -310,7 +322,7 @@ class RealDroneEnv:
         return cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
 
 
-def make_env(device="/dev/ttyS0", baud=921600, lidar_bus=5, lidar_address=0x62,
+def make_env(device="/dev/ttyS0", baud=115200, lidar_bus=5, lidar_address=0x62,
              camera=None, **kwargs):
     """Build RealDroneEnv with the default Orange Pi 5 wiring.
 

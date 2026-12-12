@@ -8,7 +8,7 @@ sends flight commands.
 
 | Sensor | Connection on this Orange Pi 5 | Data |
 |---|---|---|
-| Pixhawk (ArduPilot) | MAVLink2 on UART0 `/dev/ttyS0`, 921600 baud (Pixhawk TELEM2) | position, velocity, attitude, gyro, armed, mode, battery, throttle, EKF health |
+| Pixhawk (ArduPilot) | MAVLink2 on UART0 `/dev/ttyS0`, 115200 baud (Pixhawk TELEM2) | position, velocity, attitude, gyro, armed, mode, battery, throttle, EKF health |
 | Garmin LIDAR-Lite v3HP | I2C bus 5, address `0x62` | distance to the target (m) |
 | Arducam USB camera | `/dev/v4l/by-id/usb-Arducam_…-video-index0` | RGB frames |
 
@@ -23,8 +23,22 @@ drops out. The env checks how old each reading is.
 # log out and back in so the dialout / i2c / video groups apply
 ```
 
-ArduPilot parameters for TELEM2: `SERIAL2_PROTOCOL = 2` (MAVLink2),
-`SERIAL2_BAUD = 921`. Wiring: TX→RX, RX→TX, GND; both sides are 3.3 V.
+ArduPilot parameters for TELEM2 (reboot the Pixhawk after changing):
+
+| Parameter | Value | Why |
+|---|---|---|
+| `SERIAL2_PROTOCOL` | `2` | MAVLink2 |
+| `SERIAL2_BAUD` | `115` | 115200 baud (the default here; use `--baud` for others) |
+| `BRD_SER2_RTSCTS` | `0` | No flow control: the cable has only TX, RX, GND. With it on, data comes only in noisy bursts. |
+| `SR2_EXTRA1`, `SR2_POSITION` | `10` or more | Stream attitude / position even if our stream requests are lost |
+| `SR2_EXT_STAT`, `SR2_EXTRA2` | `5`, `10` | Battery status, throttle |
+
+Wiring: Pi TX (GPIO4_A3) → Pixhawk RX, Pi RX (GPIO4_A4) ← Pixhawk TX,
+GND–GND; both sides are 3.3 V.
+
+Indoors without GPS or visual odometry ArduPilot has no position. The
+env still runs on attitude alone: position reads 0, `status[2]` is 0,
+and the target is set when the first position arrives.
 
 ## Use
 

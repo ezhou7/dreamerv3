@@ -6,7 +6,11 @@ drone.
 
 Wiring (see aerial-drone-progress/hardware-integration-plan.md):
   Pixhawk TELEM2 <-> Orange Pi UART0 (/dev/ttyS0, overlay uart0-m2),
-  SERIAL2_PROTOCOL = 2 (MAVLink2), SERIAL2_BAUD = 921 (921600).
+  SERIAL2_PROTOCOL = 2 (MAVLink2), SERIAL2_BAUD = 115 (115200),
+  BRD_SER2_RTSCTS = 0. The cable has only TX/RX/GND; with flow control
+  on, the Pixhawk sends only bursts of noise-triggered data.
+  SR2_EXTRA1 / SR2_POSITION / SR2_EXT_STAT / SR2_EXTRA2 > 0 make it stream
+  even if our SET_MESSAGE_INTERVAL requests do not reach it.
 Any pymavlink connection string also works, e.g. udpin:0.0.0.0:14550
 for SITL or MAVProxy, or /dev/ttyACM0 for the Pixhawk USB port.
 
@@ -25,7 +29,7 @@ from aerial.hardware import frames  # noqa: E402
 from aerial.hardware.sources import Reader  # noqa: E402
 
 DEFAULT_DEVICE = "/dev/ttyS0"
-DEFAULT_BAUD = 921600
+DEFAULT_BAUD = 115200
 COMPANION_COMPONENT = mavutil.mavlink.MAV_COMP_ID_ONBOARD_COMPUTER  # 191
 
 # Message -> stream rate (Hz) we ask the flight controller for.
@@ -165,7 +169,9 @@ class MavlinkReader(Reader):
                      vel=frames.ned_to_enu((m.vx, m.vy, m.vz)))
 
     def _on_SYS_STATUS(self, m):
-        volts = m.voltage_battery / 1000.0 if m.voltage_battery != 65535 else np.nan
+        # 0 mV = battery monitor off (BATT_MONITOR=0); 65535 = unknown.
+        volts = (m.voltage_battery / 1000.0
+                 if 0 < m.voltage_battery < 65535 else np.nan)
         amps = m.current_battery / 100.0 if m.current_battery >= 0 else np.nan
         frac = m.battery_remaining / 100.0 if m.battery_remaining >= 0 else np.nan
         self._update(battery_v=volts, battery_a=amps, battery_frac=frac)

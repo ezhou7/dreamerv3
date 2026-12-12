@@ -110,7 +110,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--device", default="/dev/ttyS0",
                    help="MAVLink connection (serial device or udpin:...)")
-    p.add_argument("--baud", type=int, default=921600)
+    p.add_argument("--baud", type=int, default=115200)
     p.add_argument("--lidar-bus", type=int, default=5)
     p.add_argument("--lidar-address", type=lambda s: int(s, 0), default=0x62)
     p.add_argument("--no-lidar", action="store_true")
