@@ -1,0 +1,104 @@
+# aerial/hardware — live sensor data for Dreamer
+
+Reads the real drone's sensors on the Orange Pi and gives the data to
+Dreamer in the same format as the simulator. **Read-only:** nothing here
+sends flight commands.
+
+## What it reads
+
+| Sensor | Connection on this Orange Pi 5 | Data |
+|---|---|---|
+| Pixhawk (ArduPilot) | MAVLink2 on UART0 `/dev/ttyS0`, 921600 baud (Pixhawk TELEM2) | position, velocity, attitude, gyro, armed, mode, battery, throttle, EKF health |
+| Garmin LIDAR-Lite v3HP | I2C bus 5, address `0x62` | distance to the target (m) |
+| Arducam USB camera | `/dev/v4l/by-id/usb-Arducam_…-video-index0` | RGB frames |
+
+Each sensor has its own background thread (`*_source.py`). A thread
+keeps only the newest reading and reconnects by itself if the device
+drops out. The env checks how old each reading is.
+
+## Setup (once)
+
+```bash
+./aerial/deploy/install_orangepi.sh --hardware   # libraries + user groups
+# log out and back in so the dialout / i2c / video groups apply
+```
+
+ArduPilot parameters for TELEM2: `SERIAL2_PROTOCOL = 2` (MAVLink2),
+`SERIAL2_BAUD = 921`. Wiring: TX→RX, RX→TX, GND; both sides are 3.3 V.
+
+## Use
+
+```bash
+# Look at the live data (nothing saved):
+venv/bin/python -m aerial.hardware.record --watch
+
+# Record episodes (one .npz per flight) with LIDAR and camera:
+venv/bin/python -m aerial.hardware.record --out data/real --watch \
+    --camera auto --extras battery lidar status image
+
+# SITL or MAVProxy instead of the serial port:
+venv/bin/python -m aerial.hardware.record --device udpin:0.0.0.0:14550 \
+    --no-lidar --watch
+```
+
+An episode starts at `reset()` and ends when the drone disarms, flips
+over, or the MAVLink data stops for 1 s. Ctrl-C saves the episode in
+progress.
+
+In Python:
+
+```python
+from aerial.hardware.real_env import make_env
+env = make_env(camera="auto", extras=("battery", "lidar", "status", "image"))
+obs, info = env.reset()
+obs, reward, terminated, truncated, info = env.step(action)   # 50 Hz
+```
+
+`step()` waits for the next 50 Hz tick, then returns the newest data.
+For Dreamer, wrap it like the sim env: `FromGym(env)`, or use the
+registered Gymnasium id `Aerial-real-v0`.
+
+## Observation keys
+
+| Key | Shape | Content |
+|---|---|---|
+| `vector` | 22 | Same as the sim (`aerial/spec/interface.py`): position − target, velocity, rotation matrix, gyro, last action |
+| `battery` | 4 | voltage V, current A, remaining 0..1, used Ah (0 when unknown) |
+| `lidar` | 2 | distance m (0 when invalid), valid 0/1 |
+| `status` | 4 | armed, attitude fresh, position fresh, EKF position OK (0/1) |
+| `image` | H×W×3 uint8 | camera, resized (default 64×64) |
+
+- No NaN ever reaches Dreamer. A missing value becomes 0, and a 0/1 flag
+  says whether it is valid.
+- All frames match the sim: world = ENU (z up), body = FLU, `R` = body→world.
+  ArduPilot's NED/FRD values are converted in `frames.py`.
+- Target: by default 1 m above the position at `reset()`, as in the sim
+  (`target_mode="spawn"`). `target_mode="origin"` uses the EKF origin.
+- The F450 hover policy only uses `vector`. Dreamer chooses keys with
+  `enc.simple.mlp_keys` / `cnn_keys`, so extra keys do not change it.
+  A model trained with extras needs the same keys when it runs.
+- `info` has more: data ages, mode, LIDAR signal, Pixhawk rangefinder,
+  reward terms, and `end_reason`.
+
+## Actions and rewards in recordings
+
+The recorder does not fly the drone, so a pilot (or ArduPilot) flies it.
+The saved `action` is the pilot's action rebuilt from what was measured:
+body rates ÷ 6 rad/s and throttle × 2 − 1. This is close to the action
+format, but it is a measured rate, not a commanded one. The reward is the
+sim reward (`aerial/spec/reward.py`) computed from the measured state.
+
+Episode file (`.npz`): each observation key, `action`, `reward`,
+`is_first`, `is_last`, `is_terminal`, all with T rows, plus `log/*`
+arrays. Row t's `action` is the one taken after row t's observation,
+which is how Dreamer's replay buffer stores steps.
+`record.load_episode(path)` yields step dicts for `replay.add()`.
+
+## Tests
+
+```bash
+venv/bin/python -m pytest aerial/tests/test_hardware_io.py -q
+```
+
+No hardware needed. The MAVLink test sends real MAVLink2 packets over
+local UDP.
