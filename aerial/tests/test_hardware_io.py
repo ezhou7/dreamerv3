@@ -73,7 +73,7 @@ def test_mavlink_reader_parses_and_requests_streams():
     fc = mavutil.mavlink_connection(f"udpout:127.0.0.1:{port}",
                                     source_system=1, source_component=1)
     try:
-        requested = set()
+        requested, legacy = set(), set()
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
             fc.mav.heartbeat_send(
@@ -86,11 +86,15 @@ def test_mavlink_reader_parses_and_requests_streams():
             fc.mav.vfr_hud_send(0, 0, 0, 40, 0, 0)
             fc.mav.distance_sensor_send(0, 10, 4000, 150, 0, 0, 25, 0)
             fc.mav.ekf_status_report_send(0x3F, 0, 0, 0, 0, 0)
-            while (m := fc.recv_match(type="COMMAND_LONG", blocking=False)):
-                if m.command == mav.MAV_CMD_SET_MESSAGE_INTERVAL:
+            while (m := fc.recv_match(type=["COMMAND_LONG",
+                                             "REQUEST_DATA_STREAM"],
+                                       blocking=False)):
+                if m.get_type() == "REQUEST_DATA_STREAM":
+                    legacy.add(int(m.req_stream_id))
+                elif m.command == mav.MAV_CMD_SET_MESSAGE_INTERVAL:
                     requested.add(int(m.param1))
             st = reader.latest()
-            if requested and {"R", "pos", "battery_v", "throttle",
+            if requested and legacy and {"R", "pos", "battery_v", "throttle",
                               "fc_range_m", "ekf_pos_ok"} <= set(st):
                 break
             time.sleep(0.05)
@@ -101,6 +105,9 @@ def test_mavlink_reader_parses_and_requests_streams():
 
     assert mav.MAVLINK_MSG_ID_ATTITUDE_QUATERNION in requested
     assert mav.MAVLINK_MSG_ID_LOCAL_POSITION_NED in requested
+    # ArduCopter 3.6 ignores SET_MESSAGE_INTERVAL; legacy requests too.
+    assert mav.MAV_DATA_STREAM_EXTRA1 in legacy
+    assert mav.MAV_DATA_STREAM_POSITION in legacy
     assert st["armed"] is True and st["mode"] == "STABILIZE"
     np.testing.assert_allclose(st["pos"], [2.0, 1.0, 3.0])
     np.testing.assert_allclose(st["vel"], [0.2, 0.1, 0.3], atol=1e-6)

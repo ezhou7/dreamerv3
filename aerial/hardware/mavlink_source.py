@@ -45,6 +45,20 @@ STREAM_RATES_HZ = {
 }
 REQUEST_EVERY_S = 10.0     # re-ask, in case the flight controller rebooted
 
+# Older firmware (ArduCopter 3.6.x, found on this Pixhawk 2.4.8) answers
+# SET_MESSAGE_INTERVAL with MAV_RESULT_UNSUPPORTED. It does honour the
+# legacy REQUEST_DATA_STREAM, which sets the rate of a whole message group
+# (same groups as the SRx_* parameters). We send both; newer firmware
+# simply applies both.
+_S = mavutil.mavlink
+LEGACY_STREAM_RATES_HZ = {
+    _S.MAV_DATA_STREAM_EXTRA1: 50,           # ATTITUDE (SRx_EXTRA1)
+    _S.MAV_DATA_STREAM_POSITION: 50,         # LOCAL_POSITION_NED
+    _S.MAV_DATA_STREAM_EXTENDED_STATUS: 5,   # SYS_STATUS
+    _S.MAV_DATA_STREAM_EXTRA2: 10,           # VFR_HUD
+    _S.MAV_DATA_STREAM_EXTRA3: 2,            # BATTERY_STATUS, EKF, DISTANCE
+}
+
 # EKF_STATUS_REPORT flags (MAVLink ESTIMATOR_STATUS_FLAGS).
 EKF_ATTITUDE = 1
 EKF_VELOCITY_HORIZ = 2
@@ -136,6 +150,9 @@ class MavlinkReader(Reader):
                 sysid, compid,
                 mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                 msg_id, interval_us, 0, 0, 0, 0, 0)
+        for stream_id, hz in LEGACY_STREAM_RATES_HZ.items():
+            self._conn.mav.request_data_stream_send(
+                sysid, compid, stream_id, hz, 1)
 
     # --- incoming ---------------------------------------------------------
     def _on_HEARTBEAT(self, m):

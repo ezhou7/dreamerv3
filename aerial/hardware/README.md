@@ -50,6 +50,9 @@ venv/bin/python -m aerial.hardware.record --watch
 venv/bin/python -m aerial.hardware.record --out data/real --watch \
     --camera auto --extras battery lidar status image
 
+# Pixhawk USB port instead of the UART (works both ways, any baud):
+venv/bin/python -m aerial.hardware.record --device /dev/ttyACM0 --watch
+
 # SITL or MAVProxy instead of the serial port:
 venv/bin/python -m aerial.hardware.record --device udpin:0.0.0.0:14550 \
     --no-lidar --watch
@@ -116,3 +119,9 @@ venv/bin/python -m pytest aerial/tests/test_hardware_io.py -q
 
 No hardware needed. The MAVLink test sends real MAVLink2 packets over
 local UDP.
+
+## Firmware
+
+Tested with ArduCopter 4.7.3 (Pixhawk1 build) and 3.6.12. ArduCopter
+3.6 does not support `SET_MESSAGE_INTERVAL`, so the reader also sends the
+older `REQUEST_DATA_STREAM`; newer firmware applies both.
