@@ -297,3 +297,18 @@ def test_zero_battery_voltage_means_unknown():
     r._on_SYS_STATUS(SimpleNamespace(voltage_battery=0, current_battery=-1,
                                      battery_remaining=-1))
     assert np.isnan(r.latest()["battery_v"][0])
+
+
+def test_find_usb_device_prefers_ardupilot_by_id(monkeypatch):
+    pytest.importorskip("pymavlink")
+    from aerial.hardware import mavlink_source as ms
+    fake = {
+        "/dev/serial/by-id/usb-ArduPilot_*-if00":
+            ["/dev/serial/by-id/usb-ArduPilot_Pixhawk1_32004-if00"],
+        "/dev/ttyACM*": ["/dev/ttyACM0"],
+    }
+    monkeypatch.setattr(ms.glob, "glob", lambda p: fake.get(p, []))
+    assert ms.find_usb_device().endswith("usb-ArduPilot_Pixhawk1_32004-if00")
+    monkeypatch.setattr(ms.glob, "glob", lambda p: [])
+    with pytest.raises(RuntimeError, match="no flight controller on USB"):
+        ms.find_usb_device()

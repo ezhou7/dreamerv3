@@ -8,7 +8,7 @@ sends flight commands.
 
 | Sensor | Connection on this Orange Pi 5 | Data |
 |---|---|---|
-| Pixhawk (ArduPilot) | MAVLink2 on UART0 `/dev/ttyS0`, 115200 baud (Pixhawk TELEM2) | position, velocity, attitude, gyro, armed, mode, battery, throttle, EKF health |
+| Pixhawk (ArduPilot) | MAVLink2 over the Pixhawk's USB port (`/dev/serial/by-id/usb-ArduPilot_…`, found automatically). UART0 `/dev/ttyS0` ↔ TELEM2 also works with `--device /dev/ttyS0` | position, velocity, attitude, gyro, armed, mode, battery, throttle, EKF health |
 | Garmin LIDAR-Lite v3HP | I2C bus 5, address `0x62` | distance to the target (m) |
 | Arducam USB camera | `/dev/v4l/by-id/usb-Arducam_…-video-index0` | RGB frames |
 
@@ -23,7 +23,12 @@ drops out. The env checks how old each reading is.
 # log out and back in so the dialout / i2c / video groups apply
 ```
 
-ArduPilot parameters for TELEM2 (reboot the Pixhawk after changing):
+The default connection is the Pixhawk's USB port: plug a USB cable
+from the Pixhawk to the Orange Pi; no ArduPilot parameters are needed.
+Secure the micro-USB plug against vibration before flying.
+
+Only if you use the TELEM2 UART instead, set these ArduPilot parameters
+(reboot the Pixhawk after changing):
 
 | Parameter | Value | Why |
 |---|---|---|
@@ -50,8 +55,8 @@ venv/bin/python -m aerial.hardware.record --watch
 venv/bin/python -m aerial.hardware.record --out data/real --watch \
     --camera auto --extras battery lidar status image
 
-# Pixhawk USB port instead of the UART (works both ways, any baud):
-venv/bin/python -m aerial.hardware.record --device /dev/ttyACM0 --watch
+# TELEM2 UART instead of USB:
+venv/bin/python -m aerial.hardware.record --device /dev/ttyS0 --watch
 
 # SITL or MAVProxy instead of the serial port:
 venv/bin/python -m aerial.hardware.record --device udpin:0.0.0.0:14550 \

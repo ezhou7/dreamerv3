@@ -4,7 +4,14 @@ Read-only: this reader asks the flight controller to stream messages
 and sends a companion heartbeat. It never sends commands that move the
 drone.
 
-Wiring (see aerial-drone-progress/hardware-integration-plan.md):
+Connection (default device "auto"):
+  Pixhawk USB port <-> Orange Pi USB. Shows up as /dev/ttyACM0, with a
+  stable name under /dev/serial/by-id/ (usb-ArduPilot_<board>_<id>-if00).
+  "auto" finds it there on every (re)connect, so it survives Pixhawk
+  reboots and renumbering. Baud does not matter on USB. Works in both
+  directions with no extra parameters.
+
+Alternative, UART (--device /dev/ttyS0):
   Pixhawk TELEM2 <-> Orange Pi UART0 (/dev/ttyS0, overlay uart0-m2),
   SERIAL2_PROTOCOL = 2 (MAVLink2), SERIAL2_BAUD = 115 (115200),
   BRD_SER2_RTSCTS = 0. The cable has only TX/RX/GND; with flow control
@@ -12,11 +19,12 @@ Wiring (see aerial-drone-progress/hardware-integration-plan.md):
   SR2_EXTRA1 / SR2_POSITION / SR2_EXT_STAT / SR2_EXTRA2 > 0 make it stream
   even if our SET_MESSAGE_INTERVAL requests do not reach it.
 Any pymavlink connection string also works, e.g. udpin:0.0.0.0:14550
-for SITL or MAVProxy, or /dev/ttyACM0 for the Pixhawk USB port.
+for SITL or MAVProxy.
 
 Everything stored here is already converted to spec frames
 (ENU world, FLU body; see frames.py).
 """
+import glob
 import os
 import time
 
@@ -28,7 +36,21 @@ from pymavlink import mavutil  # noqa: E402
 from aerial.hardware import frames  # noqa: E402
 from aerial.hardware.sources import Reader  # noqa: E402
 
-DEFAULT_DEVICE = "/dev/ttyS0"
+DEFAULT_DEVICE = "auto"
+# USB names of ArduPilot boards (ChibiOS builds, then older NuttX builds).
+USB_PATTERNS = ("/dev/serial/by-id/usb-ArduPilot_*-if00",
+                "/dev/serial/by-id/*PX4*-if00",
+                "/dev/ttyACM*")
+
+
+def find_usb_device():
+    """Path of the flight controller's USB serial port, or raise."""
+    for pattern in USB_PATTERNS:
+        found = sorted(glob.glob(pattern))
+        if found:
+            return found[0]
+    raise RuntimeError("no flight controller on USB (looked for "
+                       + ", ".join(USB_PATTERNS) + ")")
 DEFAULT_BAUD = 115200
 COMPANION_COMPONENT = mavutil.mavlink.MAV_COMP_ID_ONBOARD_COMPUTER  # 191
 
@@ -91,6 +113,7 @@ class MavlinkReader(Reader):
         self.source_system = int(source_system)
         self.stream_rates = dict(stream_rates or STREAM_RATES_HZ)
         self._conn = None
+        self.port = None             # resolved device path, once opened
         self._target = None          # (sysid, compid) of the autopilot
         self._last_request = -1e9
         self._last_hb_sent = -1e9
@@ -99,8 +122,10 @@ class MavlinkReader(Reader):
 
     # --- Reader hooks -----------------------------------------------------
     def _open(self):
+        device = find_usb_device() if self.device == "auto" else self.device
+        self.port = device
         self._conn = mavutil.mavlink_connection(
-            self.device, baud=self.baud,
+            device, baud=self.baud,
             source_system=self.source_system,
             source_component=COMPANION_COMPONENT,
             autoreconnect=True)

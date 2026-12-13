@@ -162,7 +162,8 @@ class RealDroneEnv:
             if time.monotonic() > deadline:
                 raise TimeoutError(
                     "no attitude from the flight controller after "
-                    f"{self.wait_s:.0f} s (device {self.mavlink.device}, "
+                    f"{self.wait_s:.0f} s (device {self.mavlink.device}"
+                    f" -> {getattr(self.mavlink, 'port', None)}, "
                     f"error={self.mavlink.error}, "
                     f"messages={self.mavlink.msg_counts})")
             time.sleep(0.05)
@@ -322,7 +323,7 @@ class RealDroneEnv:
         return cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
 
 
-def make_env(device="/dev/ttyS0", baud=115200, lidar_bus=5, lidar_address=0x62,
+def make_env(device="auto", baud=115200, lidar_bus=5, lidar_address=0x62,
              camera=None, **kwargs):
     """Build RealDroneEnv with the default Orange Pi 5 wiring.
 
