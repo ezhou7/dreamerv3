@@ -9,6 +9,7 @@
 #   ./aerial/deploy/install_orangepi.sh          # numpy backend only
 #   ./aerial/deploy/install_orangepi.sh --jax    # + JAX baseline backend
 #   ./aerial/deploy/install_orangepi.sh --npu    # + RKNN converter/runtime
+#   ./aerial/deploy/install_orangepi.sh --hardware  # + sensor readers
 #
 # Default installs only what aerial.deploy.npu (numpy reference policy +
 # bench) needs. --jax adds the JAX stack used by
@@ -21,17 +22,24 @@
 # rknn-toolkit-lite2 (on-device runtime), and downloads the matching
 # librknnrt.so into .venv/rknnrt/ -- /usr/lib is left alone. Run the NPU
 # backend with LIBRKNNRT_PATH=$PWD/.venv/rknnrt/librknnrt.so.
+#
+# --hardware adds what aerial/hardware/ needs to read the Pixhawk
+# (pymavlink, pyserial), the I2C LIDAR (smbus2) and the camera (OpenCV),
+# and adds the user to the dialout, i2c and video groups (log out and
+# back in afterwards).
 
 set -euo pipefail
 
 WITH_JAX=0
 WITH_NPU=0
+WITH_HW=0
 # Converter, lite runtime and librknnrt.so must all be the same version.
 RKNN_VERSION=2.3.2
 for arg in "$@"; do
   case "$arg" in
     --jax) WITH_JAX=1 ;;
     --npu) WITH_NPU=1 ;;
+    --hardware) WITH_HW=1 ;;
     *) echo "unknown option: $arg" >&2; exit 1 ;;
   esac
 done
@@ -89,6 +97,24 @@ if [[ "$WITH_NPU" == 1 ]]; then
     "https://raw.githubusercontent.com/airockchip/rknn-toolkit2/v$RKNN_VERSION/rknpu2/runtime/Linux/librknn_api/aarch64/librknnrt.so"
 fi
 
+if [[ "$WITH_HW" == 1 ]]; then
+  echo ""
+  echo "-- python packages (sensor readers) --"
+  # opencv-python-headless<4.11 keeps numpy 1.x; pytest runs the tests.
+  ./.venv/bin/pip install "numpy<2" "pymavlink==2.4.43" pyserial smbus2 \
+    "opencv-python-headless<4.11" pytest
+  for g in dialout i2c video; do
+    if getent group "$g" >/dev/null && ! id -nG | grep -qw "$g"; then
+      if sudo usermod -aG "$g" "$USER"; then
+        echo "added $USER to group $g (log out and back in)"
+      else
+        echo "WARNING: could not add $USER to group $g. In a normal" \
+             "terminal run: sudo usermod -aG $g $USER" >&2
+      fi
+    fi
+  done
+fi
+
 echo ""
 echo "-- verify --"
 ./.venv/bin/python -c "import numpy, ruamel.yaml; print('numpy', numpy.__version__)"
@@ -100,6 +126,9 @@ fi
 if [[ "$WITH_NPU" == 1 ]]; then
   ./.venv/bin/python -c "import rknn.api, rknnlite.api; print('rknn toolkit + lite OK')"
   strings .venv/rknnrt/librknnrt.so | grep 'librknnrt version' || true
+fi
+if [[ "$WITH_HW" == 1 ]]; then
+  ./.venv/bin/python -c "import aerial.hardware.real_env, aerial.hardware.mavlink_source, aerial.hardware.lidar_source, aerial.hardware.camera_source; print('hardware readers OK')"
 fi
 
 echo ""

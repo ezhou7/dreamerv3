@@ -18,3 +18,7 @@ aerial/deploy/models/
 
 # Private hover-ceiling analysis — kept locally only, not for public git.
 aerial/docs/phase1-hover-ceiling.md
+
+# MAVProxy telemetry logs
+*.tlog
+*.tlog.raw
